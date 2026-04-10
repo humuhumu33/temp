@@ -1,0 +1,75 @@
+#!/bin/bash
+# Pre-commit hook for hologram
+# Enforces code quality standards from CLAUDE.md
+
+set -e
+
+echo "Running pre-commit checks..."
+echo ""
+
+# Check if we're in the root directory
+if [ ! -f "Cargo.toml" ] || [ ! -d "crates" ]; then
+    echo "Not in repository root directory"
+    exit 1
+fi
+
+# Check if there are any staged changes
+if git diff --cached --quiet; then
+    echo "No staged changes to commit"
+    exit 0
+fi
+
+# Auto-fix formatting and stage changes
+echo "Auto-formatting code..."
+if ! cargo fmt --all; then
+    echo "Formatting failed!"
+    exit 1
+fi
+
+# Stage any formatting changes automatically
+if ! git diff --quiet --exit-code; then
+    echo "Auto-staging formatted files..."
+    git add -u
+fi
+echo "Code formatting applied and staged"
+echo ""
+
+# Run clippy auto-fix (aligned with `just clippy` — no --all-targets)
+echo "Running clippy check (zero warnings required)..."
+if ! cargo clippy --workspace --fix --allow-staged --allow-dirty -- -D warnings; then
+    echo "Clippy auto-fix applied but issues remain. Attempting manual check..."
+fi
+
+# Stage any clippy auto-fixes
+if ! git diff --quiet --exit-code; then
+    echo "Auto-staging clippy fixes..."
+    git add -u
+fi
+
+# Verify clippy passes cleanly
+if ! cargo clippy --workspace -- -D warnings; then
+    echo "Clippy check failed! Some issues require manual fixes."
+    exit 1
+fi
+echo "Clippy passed"
+echo ""
+
+# Run unit tests (lib only for speed; integration tests run via 'just ci')
+echo "Building and running unit tests..."
+if command -v cargo-nextest &> /dev/null; then
+    if ! cargo nextest run --workspace --lib --no-fail-fast; then
+        echo "Tests failed!"
+        echo "   Run 'cargo nextest run --workspace --lib' for detailed output"
+        exit 1
+    fi
+else
+    if ! cargo test --workspace --lib -- --color=always; then
+        echo "Tests failed!"
+        echo "   Run 'cargo test --workspace --lib' for detailed output"
+        exit 1
+    fi
+fi
+echo "All unit tests passed"
+echo ""
+
+echo "All pre-commit checks passed! Ready to commit."
